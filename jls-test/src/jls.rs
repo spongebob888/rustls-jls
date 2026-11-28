@@ -240,6 +240,84 @@ fn test_true_jls_server() {
 }
 
 #[test]
+fn test_extract_jls_user_from_resumed_session() {
+    const EARLY_DATA: &[u8] = b"early data";
+    let username = "test-jls-user";
+    let previous_password = "previous-test-password";
+    let current_password = "current-test-password";
+    let pki = TestPki::new();
+    let mut client_config = pki.client_config();
+    client_config.jls_config = JlsClientConfig::new(previous_password, username);
+    let client_config = Arc::new(client_config);
+
+    let mut server_config = pki.server_config();
+    server_config.jls_config =
+        JlsServerConfig::new(previous_password.into(), username.into(), None, None).into();
+    let server_name: rustls::pki_types::ServerName<'static> = "localhost".try_into().unwrap();
+    let mut client =
+        rustls::ClientConnection::new(client_config.clone(), server_name.clone()).unwrap();
+    let mut server = rustls::ServerConnection::new(Arc::new(server_config.clone())).unwrap();
+
+    transfer_tls(&mut client, &mut server);
+    transfer_tls(&mut server, &mut client);
+    transfer_tls(&mut client, &mut server);
+    transfer_tls(&mut server, &mut client);
+    assert!(!client.is_handshaking());
+    assert!(!server.is_handshaking());
+    assert_eq!(server.handshake_kind(), Some(rustls::HandshakeKind::Full));
+    assert_eq!(
+        server.jls_chosen_user(),
+        Some(&client_config.jls_config.user)
+    );
+
+    // Keep the previous credential valid for ClientHello authentication while
+    // making the current credential the first match for the stored username.
+    server_config.jls_config =
+        JlsServerConfig::new(current_password.into(), username.into(), None, None)
+            .add_user(previous_password.into(), username.into())
+            .into();
+    let current_user = server_config.jls_config.users[0].clone();
+    let mut server = rustls::ServerConnection::new(Arc::new(server_config)).unwrap();
+    let mut client = rustls::ClientConnection::new(client_config, server_name).unwrap();
+    client
+        .early_data()
+        .unwrap()
+        .write_all(EARLY_DATA)
+        .unwrap();
+
+    transfer_tls(&mut client, &mut server);
+
+    assert_eq!(
+        server.handshake_kind(),
+        Some(rustls::HandshakeKind::Resumed)
+    );
+    assert_eq!(server.jls_chosen_user(), Some(&current_user));
+    let mut received = [0; EARLY_DATA.len()];
+    server
+        .early_data()
+        .unwrap()
+        .read_exact(&mut received)
+        .unwrap();
+    assert_eq!(&received, EARLY_DATA);
+}
+
+fn transfer_tls(
+    sender: &mut rustls::ConnectionCommon<impl rustls::SideData>,
+    receiver: &mut rustls::ConnectionCommon<impl rustls::SideData>,
+) {
+    let mut messages = Vec::new();
+    sender.write_tls(&mut messages).unwrap();
+    let mut messages = messages.as_slice();
+    while !messages.is_empty() {
+        let read = receiver
+            .read_tls(&mut messages)
+            .unwrap();
+        assert!(read > 0);
+        receiver.process_new_packets().unwrap();
+    }
+}
+
+#[test]
 fn test_false_jls_server() {
     let _ = env_logger::try_init();
     let pki = TestPki::new();

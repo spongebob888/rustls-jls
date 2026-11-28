@@ -352,6 +352,7 @@ pub struct ServerSessionValue {
     pub creation_time_sec: u64,
     pub(crate) age_obfuscation_offset: u32,
     freshness: Option<bool>,
+    pub(crate) jls_username: Option<PayloadU8>,
 }
 
 impl fmt::Debug for ServerSessionValue {
@@ -368,6 +369,7 @@ impl fmt::Debug for ServerSessionValue {
             creation_time_sec,
             age_obfuscation_offset,
             freshness,
+            jls_username,
         } = self;
         f.debug_struct("ServerSessionValue")
             .field("sni", sni)
@@ -380,6 +382,7 @@ impl fmt::Debug for ServerSessionValue {
             .field("creation_time_sec", creation_time_sec)
             .field("age_obfuscation_offset", age_obfuscation_offset)
             .field("freshness", freshness)
+            .field("jls_username", jls_username)
             .finish_non_exhaustive()
     }
 }
@@ -413,6 +416,12 @@ impl Codec<'_> for ServerSessionValue {
         self.creation_time_sec.encode(bytes);
         self.age_obfuscation_offset
             .encode(bytes);
+        if let Some(name) = &self.jls_username {
+            1u8.encode(bytes);
+            name.encode(bytes);
+        } else {
+            0u8.encode(bytes);
+        }
     }
 
     fn read(r: &mut Reader<'_>) -> Result<Self, InvalidMessage> {
@@ -448,7 +457,12 @@ impl Codec<'_> for ServerSessionValue {
         let application_data = PayloadU16::read(r)?;
         let creation_time_sec = u64::read(r)?;
         let age_obfuscation_offset = u32::read(r)?;
-
+        let has_jls_username = u8::read(r)? == 1;
+        let jls_username = if has_jls_username {
+            Some(PayloadU8::read(r)?)
+        } else {
+            None
+        };
         Ok(Self {
             sni,
             version: v,
@@ -461,6 +475,7 @@ impl Codec<'_> for ServerSessionValue {
             creation_time_sec,
             age_obfuscation_offset,
             freshness: None,
+            jls_username,
         })
     }
 }
@@ -476,6 +491,7 @@ impl ServerSessionValue {
         application_data: Vec<u8>,
         creation_time: UnixTime,
         age_obfuscation_offset: u32,
+        jls_username: Option<Vec<u8>>,
     ) -> Self {
         Self {
             sni: sni.map(|dns| dns.to_owned()),
@@ -489,6 +505,7 @@ impl ServerSessionValue {
             creation_time_sec: creation_time.as_secs(),
             age_obfuscation_offset,
             freshness: None,
+            jls_username: jls_username.map(|x|PayloadU8::new(x)),
         }
     }
 
@@ -537,6 +554,7 @@ mod tests {
             vec![4, 5, 6],
             UnixTime::now(),
             0x12345678,
+            None,
         );
         let debug = format!("{ssv:?}");
         println!("{debug}");

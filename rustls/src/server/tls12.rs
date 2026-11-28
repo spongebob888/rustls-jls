@@ -770,6 +770,7 @@ fn get_server_connection_value_tls12(
         cx.data.resumption_data.clone(),
         time_now,
         0,
+        None,
     );
 
     if using_ems {

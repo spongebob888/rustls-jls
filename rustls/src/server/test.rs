@@ -407,6 +407,7 @@ mod tests {
             vec![],
             config.current_time().unwrap(),
             0,
+            None
         );
         assert!(
             config

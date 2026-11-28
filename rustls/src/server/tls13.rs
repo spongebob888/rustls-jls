@@ -349,6 +349,14 @@ mod client_hello {
                         ));
                     }
 
+                    // Extract jls_username from 0-rtt resumed session
+                    if let Some(ref jls_username) = resume.jls_username {
+                        if let Some(jls_user) = self.config.jls_config.users.
+                        iter().find(|x|x.user_iv.as_bytes() == &jls_username.0) {
+                            cx.common.jls_authed = crate::jls::JlsState::AuthSuccess(jls_user.clone());
+                        }
+                        
+                    }
                     chosen_psk_index = Some(i);
                     resumedata = Some(resume);
                     break;
@@ -1367,6 +1375,7 @@ fn get_server_session_value(
         cx.data.resumption_data.clone(),
         time_now,
         age_obfuscation_offset,
+        if let crate::jls::JlsState::AuthSuccess(ref user) = cx.common.jls_authed {Some(user.user_iv.as_bytes().to_vec())} else{None}
     )
 }
 
